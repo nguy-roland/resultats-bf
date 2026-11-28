@@ -97,6 +97,11 @@ done
 # 4. Dire aux serveurs applicatifs où est la base principale
 ecrire_primaire
 
+# 4 bis. Faire relire la nouvelle adresse aux serveurs applicatifs
+SERVEURS_APP="$(awk '{ sub(/\r$/, "") } $1 == "-" && $2 == "nom:" { nom = $3 } $1 == "role:" && $2 == "app" { print nom }' config/noeuds.yml)"
+log "Reconfiguration des serveurs applicatifs : $SERVEURS_APP"
+vagrant provision $SERVEURS_APP > /dev/null
+
 # 5. Durée totale
 fin="$(maintenant_ms)"
 duree="$(awk -v d="$(( fin - debut ))" 'BEGIN { printf "%.1f", d / 1000 }')"
