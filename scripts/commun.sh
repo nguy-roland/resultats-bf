@@ -3,8 +3,10 @@
 # Responsable  : architecte réseau
 # Reçoit       : /vagrant/config/noeuds.yml
 # Produit      : paquets de base installés en une seule fois,
-#                noms des machines résolus via /etc/hosts
-# Vérification : depuis app1, ping -c1 bdd1 répond ; rejouer ne change rien
+#                noms des machines résolus via /etc/hosts,
+#                node_exporter sur le port 9100 (lu par obs avec E2)
+# Vérification : depuis app1, ping -c1 bdd1 répond ; curl -s localhost:9100/metrics répond ;
+#                rejouer ne change rien
 set -euo pipefail
 export DEBIAN_FRONTEND=noninteractive
 
@@ -19,7 +21,7 @@ for p in $PAQUETS; do
 done
 if [ -n "$manquants" ]; then
   apt-get update -qq
-  apt-get install -y -qq $manquants   # sans guillemets : une liste de paquets
+  apt-get install -y -qq --no-install-recommends $manquants   # sans guillemets : une liste de paquets
 fi
 
 # --- 2. Noms des machines : bloc /etc/hosts engendré depuis noeuds.yml ---
