@@ -3,7 +3,7 @@
 # Responsable  : ingénieur données
 # Reçoit       : rien en argument ; lit config/noeuds.yml ; bdd2 doit tourner (bdd1 peut être éteinte)
 # Produit      : bdd2 principale (pg_is_in_recovery() = f), adresse de bdd2 dans config/primaire,
-#                durée totale affichée en secondes
+#                serveurs applicatifs reprovisionnés vers bdd2, durée totale affichée en secondes
 # Vérification : sur bdd2, SELECT pg_is_in_recovery() renvoie f ;
 #                relancer le script répond que bdd2 est déjà principale, sans erreur
 
@@ -98,9 +98,9 @@ done
 ecrire_primaire
 
 # 4 bis. Faire relire la nouvelle adresse aux serveurs applicatifs
-SERVEURS_APP="$(awk '{ sub(/\r$/, "") } $1 == "-" && $2 == "nom:" { nom = $3 } $1 == "role:" && $2 == "app" { print nom }' config/noeuds.yml)"
+SERVEURS_APP="$(awk '{ sub(/\r$/, "") } $1 == "-" && $2 == "nom:" { nom = $3 } $1 == "role:" && $2 == "app" { print nom }' config/noeuds.yml | tr '\n' ' ')"
 log "Reconfiguration des serveurs applicatifs : $SERVEURS_APP"
-vagrant provision $SERVEURS_APP > /dev/null
+vagrant provision $SERVEURS_APP > /dev/null || erreur "reconfiguration des serveurs applicatifs impossible : sont-ils démarrés ?"
 
 # 5. Durée totale
 fin="$(maintenant_ms)"

@@ -18,25 +18,51 @@ Toute l'infrastructure est décrite en code, avec Vagrant et VirtualBox. Une seu
 <!-- Responsable : Guy-Roland -->
 
 ```mermaid
-flowchart LR
-  hote[Poste hôte] -->|localhost:8080| lb1
-  hote -->|192.168.58.10 avec E1| vip((Adresse virtuelle .10))
-  vip --- lb1[lb1 HAProxy .11]
-  vip -.-> lb2[lb2 HAProxy secours .12]
-  lb1 --> app1[app1 .21]
-  lb1 --> app2[app2 .22]
-  lb2 -.-> app1
-  lb2 -.-> app2
-  app1 --> bdd1[(bdd1 PostgreSQL primaire .31)]
-  app2 --> bdd1
-  bdd1 -->|réplication en flux| bdd2[(bdd2 réplique .32)]
+  flowchart TB
+  hote["Poste hôte"]
+
+  subgraph repartition["Répartition"]
+    direction LR
+    lb1["lb1 .11<br/>HAProxy"]
+    vip(("Adresse virtuelle<br/>.10"))
+    lb2["lb2 .12<br/>HAProxy de secours"]
+    lb1 <-.-|"la porte"| vip
+    vip -.-|"la reprend si lb1 tombe"| lb2
+  end
+
+  subgraph applications["Serveurs applicatifs"]
+    app1["app1 .21"]
+    app2["app2 .22"]
+    appn["app3 à app9<br/>selon NB_APP"]
+  end
+
+  subgraph donnees["Données"]
+    direction LR
+    bdd1[("bdd1 .31<br/>base principale")]
+    bdd2[("bdd2 .32<br/>réplique de secours")]
+    bdd1 -->|"réplication en flux"| bdd2
+  end
+
+  obs["obs .41<br/>Prometheus et Grafana"]
+
+  hote -->|"localhost:8080 vers lb1, ou 192.168.58.10"| repartition
+  repartition -->|"tour de rôle"| applications
+  applications -->|"requêtes SQL vers la base principale :<br/>bdd1, ou bdd2 après une bascule"| donnees
+  repartition -.->|"métriques"| obs
+  applications -.->|"métriques"| obs
+  donnees -.->|"métriques"| obs
+
+  classDef extension stroke-dasharray: 6 4
+  class vip,lb2,obs extension
 ```
+
+Traits pleins : le socle. Pointillés : les extensions E1 et E2. La flèche entre bdd1 et bdd2 est une copie des données, pas un chemin de requête : les serveurs applicatifs n'envoient leurs requêtes qu'à la base principale.
 
 L'architecture reprend le socle du sujet : deux bases PostgreSQL, bdd1 principale et bdd2 réplique en flux, N serveurs applicatifs sans état, et un répartiteur HAProxy, seul point d'entrée depuis le poste. Deux extensions s'y ajoutent : E1 double le répartiteur avec lb2 et une adresse virtuelle, et E2 ajoute une machine de supervision, obs.
 
 **Une seule source de vérité.** Toutes les machines sont décrites dans une table du Vagrantfile : nom, adresse, mémoire, rôle et, pour les répartiteurs, adresse virtuelle et priorité. À chaque commande Vagrant, cette table est écrite dans `config/noeuds.yml`, que tous les scripts de provisionnement lisent. Aucune adresse n'est donc écrite en dur dans les scripts : changer NB_APP ou activer une extension modifie la table, et tout le reste suit.
 
-**Un provisionnement en deux temps.** Chaque machine exécute d'abord `scripts/commun.sh`, puis le script de son rôle : `bdd.sh`, `replique.sh`, `app.sh`, `lb.sh` ou `obs.sh`. Les machines démarrent dans l'ordre de la table : les bases d'abord, le répartiteur en dernier.
+**Un provisionnement en deux temps.** Chaque machine exécute d'abord `scripts/commun.sh`, puis le script de son rôle : `bdd.sh`, `replique.sh`, `app.sh`, `lb.sh` ou `obs.sh`. Les machines démarrent dans l'ordre de la table : les bases d'abord, puis les serveurs applicatifs, les répartiteurs et, avec E2, la supervision.
 
 **Les secrets.** Le fichier `.env`, qui contient les mots de passe, n'est jamais versionné (R7). Le Vagrantfile le crée au premier `vagrant up` à partir de `.env.exemple`, avec des mots de passe aléatoires, et le complète si le modèle gagne une variable. La reconstruction ne demande donc aucune intervention (R1).
 
@@ -67,7 +93,7 @@ Seul lb1 expose un port vers le poste : le port 8080 du poste est renvoyé vers 
 <!-- Responsable : Guy-Roland -->
 **HAProxy, à tour de rôle.** Le répartiteur distribue les requêtes à tour de rôle entre les serveurs applicatifs. Sa configuration est engendrée par `lb.sh` à partir de `config/noeuds.yml` : une ligne `server` par nœud de rôle app, sans aucune adresse écrite en dur, comme l'exige le sujet pour R3.
 
-**Une configuration qui suit NB_APP.** Le script du répartiteur est rejoué à chaque `vagrant up`, grâce à l'option `run: "always"` du Vagrantfile. Après `NB_APP=4 vagrant up`, les répartiteurs se reconfigurent donc tout seuls avec quatre serveurs. Le script valide la nouvelle configuration avec `haproxy -c`, la compare à l'actuelle, et ne recharge HAProxy que si elle a changé (R2). La valeur de NB_APP est mémorisée dans `.vagrant/nb_app`, pour que les commandes suivantes, comme `vagrant ssh` ou `vagrant destroy`, voient les mêmes machines que le dernier `vagrant up`.
+**Une configuration qui suit NB_APP.** Le script du répartiteur est rejoué à chaque `vagrant up`, grâce à l'option `run: "always"` du Vagrantfile. Après `NB_APP=4 vagrant up`, les répartiteurs se reconfigurent donc tout seuls avec quatre serveurs. Le script valide la nouvelle configuration avec `haproxy -c`, la compare à l'actuelle, et ne recharge HAProxy que si elle a changé (R2). La valeur de NB_APP est mémorisée dans `.vagrant/nb_app`, pour que les commandes suivantes, comme `vagrant ssh` ou `vagrant destroy`, voient les mêmes machines que le dernier `vagrant up`. La supervision fait de même : `obs.sh` est lui aussi rejoué à chaque `vagrant up`, pour que Prometheus suive les serveurs ajoutés ou retirés.
 
 **Une sonde de santé rapide.** HAProxy interroge `/sante` sur chaque serveur toutes les secondes, avec un délai d'une seconde. Deux échecs consécutifs écartent le serveur, deux succès le réintègrent : un serveur en panne est écarté en deux secondes environ, sous la limite de cinq secondes (R4). Les options `redispatch` et `retries 2` renvoient vers un autre serveur une requête dont la connexion a échoué, ce qui limite les erreurs vues par les clients pendant ce délai. Quand plus aucun serveur ne répond, HAProxy renvoie lui-même une page 503.
 
@@ -86,7 +112,7 @@ Trois choix de mise en œuvre :
 ### 3.2 Application
 
 <!-- Responsable : Issaka -->
-**Un service minimal, sans état.** L'application tient en moins de cent lignes de Python (`app/server.py`). C'est une application WSGI écrite avec la bibliothèque standard et `psycopg2`, servie par gunicorn. Nous n'avons pas retenu Flask : la connexion est lente (tout vient de paquets apt, sans pip) et chaque serveur applicatif n'a que 512 Mo. Moins de dépendances, c'est moins à télécharger et moins de mémoire.
+**Un service minimal, sans état.** L'application tient en moins de cent lignes de Python (`app/server.py`). C'est une application WSGI écrite avec la bibliothèque standard et `psycopg2`, servie par gunicorn. Nous n'avons pas retenu Flask : la connexion internet est lente (tout vient de paquets apt, sans pip) et chaque serveur applicatif n'a que 512 Mo. Moins de dépendances, c'est moins à télécharger et moins de mémoire.
 
 Le service ne conserve rien : ni session, ni fichier local, ni compteur. Chaque requête ouvre sa propre connexion à la base, l'utilise et la ferme. C'est ce qui rend l'ajout ou le retrait d'un serveur indolore (exigence R3) : tous les serveurs sont interchangeables, et tout l'état vit dans PostgreSQL. Le prix à payer est une ouverture de connexion par requête. Sous forte charge, un pool de connexions serait plus efficace, mais il introduirait un état dans le processus et compliquerait la reprise après une panne de la base.
 
@@ -101,8 +127,6 @@ Le service ne conserve rien : ni session, ni fichier local, ni compteur. Chaque 
 **Des erreurs de base propres.** Le service n'ouvre aucune connexion au démarrage : il démarre donc même si la base est absente, et il réessaie à chaque requête. Nous l'avons vérifié : avec `bdd1` arrêtée, `/sante` renvoie 503 avec `{"erreur": "base indisponible"}` ; une fois `bdd1` relancée, il repasse à 200 sans toucher au serveur applicatif. Un matricule mal formé donne 404, jamais une erreur de base brute. La cause réelle d'un 503 (délai dépassé, authentification refusée, table absente) est écrite dans le journal du service (`journalctl -u resultats-bf`) et jamais dans la réponse envoyée au client.
 
 **Un provisionnement rejouable.** `scripts/app.sh` installe les paquets apt (`python3-psycopg2`, `python3-yaml`, `gunicorn`) seulement s'ils manquent. Il lit l'adresse de `bdd1` et le port dans `config/noeuds.yml`, la même source de vérité que pour le répartiteur : aucune adresse n'est écrite en dur. Après une bascule, l'application suit la base principale : `bascule.sh` écrit l'adresse de `bdd2` dans `config/primaire`, puis rejoue le provisionnement des serveurs applicatifs, et `app.sh` relit ce fichier pour pointer vers la nouvelle base. Il vérifie d'abord que cette adresse désigne bien une base principale et non une réplique : un fichier resté d'une ancienne bascule, sur une plateforme reconstruite, est ignoré. Sans ce fichier, la base est `bdd1`. Les identifiants de la base arrivent par les variables d'environnement du Vagrantfile et sont placés dans `/etc/resultats-bf/app.env`, en droits 600 (exigence R7). Le code est copié dans `/opt/resultats-bf` plutôt que lu dans `/vagrant`, qui peut ne pas être monté quand le service démarre. Le service tourne sous un utilisateur système sans shell, écoute sur `0.0.0.0:8000` et redémarre tout seul s'il s'arrête. Le script ne remplace un fichier et ne redémarre le service que si son contenu a changé : rejouer `vagrant provision app1` deux fois de suite affiche « Service inchangé » (exigence R2).
-
-**Limites observées.** Sur le poste de développement, où plusieurs machines virtuelles se partagent la mémoire, les réponses de `/sante` ont varié de 0,09 s à 1,45 s sur douze essais, et un travailleur gunicorn a été tué une fois après un dépassement de délai. Ces écarts viennent de la charge de ce poste : sur la machine des mesures, `/sante` répond en 20 ms environ. La mémoire de 512 Mo reste juste : nous avons observé l'utilisation du swap sur le poste de développement. Sur une machine chargée, une réponse de plus d'une seconde peut être comptée comme un échec par la sonde HAProxy, ce qui est à garder en tête pour les scénarios V2 et V3.
 
 ### 3.3 Base de données et réplication
 
@@ -128,16 +152,16 @@ L'extension E2 ajoute une machine `obs` (192.168.58.41) qui supervise la platefo
 
 Le tableau de bord doit montrer deux choses : le débit qui monte pendant une charge (V3), et un serveur applicatif qui disparaît pendant une panne (V2).
 
-[À CONFIRMER après réalisation : l'indicateur de débit retenu (trafic réseau du répartiteur via node_exporter, ou statistiques HAProxy), et l'adresse de la machine `obs`.]
+Le débit vient des statistiques de HAProxy : Prometheus lit, sur le port 8405 des répartiteurs, le nombre de réponses envoyées par chaque serveur applicatif, et Grafana en trace le taux par seconde, au total et par serveur. L'état des serveurs vient de la métrique `up` de node_exporter : quand app1 est arrêtée, son panneau passe de UP à DOWN. La source de données et le tableau de bord sont fournis par fichiers, sans aucun réglage à la main. Grafana vient de son propre dépôt et non de ceux d'Ubuntu : sa version est donc fixée, en 13.3.1, pour que chaque reconstruction installe la même.
 
-Contrainte : `obs` demande 768 Mo de mémoire. Sur un poste de 8 Go, l'extension n'est allumée que pour la démonstration.
+Contrainte : `obs` demande 768 Mo de mémoire. Sur un poste de 8 Go, on peut s'en passer pendant le développement avec `EXTENSIONS=e1 vagrant up`.
 
 ## 4. Procédures d'exploitation
 
 ### 4.1 Ajout d'un serveur applicatif
 
 <!-- Responsable : Guy-Roland -->
-**Ajouter des serveurs.** Une seule valeur change : `NB_APP=4 vagrant up`. Vagrant crée app3 et app4 et les provisionne comme les autres. Les répartiteurs rejouent ensuite `lb.sh`, qui régénère la configuration de HAProxy avec quatre serveurs. Aucun fichier n'est modifié à la main.
+**Ajouter des serveurs.** Une seule valeur change : `NB_APP=4 vagrant up`. Vagrant crée app3 et app4 et les provisionne comme les autres. Les répartiteurs rejouent ensuite `lb.sh`, qui régénère la configuration de HAProxy avec quatre serveurs. Avec E2, obs rejoue aussi `obs.sh`, et Prometheus collecte les nouveaux serveurs. Aucun fichier n'est modifié à la main.
 
 Pour vérifier, `scenarios/v1.sh` doit montrer les quatre serveurs dans la répartition, et la page d'état http://192.168.58.11:8404 doit les afficher à l'état UP.
 
@@ -154,16 +178,15 @@ Le retrait ne gêne pas les clients, puisque les serveurs ne gardent aucun état
 1. Depuis la racine du dépôt, dans Git Bash : `bash scripts/bascule.sh` (sous PowerShell : `& "C:\Program Files\Git\bin\bash.exe" scripts/bascule.sh`).
 2. Le script vérifie que bdd2 est une réplique (`pg_is_in_recovery()` vaut `t`). Si elle est déjà principale, il le dit et s'arrête sans erreur.
 3. Il promeut bdd2 avec `SELECT pg_promote()`, puis attend que `pg_is_in_recovery()` renvoie `f`.
-4. Il écrit l'adresse de bdd2 (192.168.58.32) dans `config/primaire`, fichier ignoré par Git que doit lire `scripts/app.sh` pour faire pointer les serveurs applicatifs vers la nouvelle base.
-5. Il affiche la durée totale.
+4. Il écrit l'adresse de bdd2 (192.168.58.32) dans `config/primaire`, fichier ignoré par Git.
+5. Il rejoue le provisionnement des serveurs applicatifs : `app.sh` lit `config/primaire`, vérifie que l'adresse désigne bien une base principale, et redémarre le service vers bdd2.
+6. Il affiche la durée totale.
 
-**Durée mesurée.** 26,5 s avec seulement bdd1 et bdd2 allumées ; 34,5 s dans le scénario V4, avec toute la plateforme. Ces durées comprennent trois appels `vagrant ssh` depuis l'hôte, qui coûtent chacun plusieurs secondes sous Windows. La promotion elle-même n'a pas été chronométrée séparément.
+**Durée mesurée.** 26,5 s avec seulement bdd1 et bdd2 allumées, avant l'ajout de la reconfiguration des serveurs applicatifs. La durée avec toute la plateforme est donnée par V4 (section 5). Elle comprend plusieurs appels `vagrant ssh` et un `vagrant provision` depuis l'hôte, qui coûtent chacun plusieurs secondes sous Windows.
 
 **Relancer le script** est sans danger : bdd2 étant déjà principale, il répond qu'il n'y a rien à faire.
 
-**Faire relire la nouvelle adresse aux serveurs applicatifs.** Dans la version actuelle de `scripts/app.sh`, le fichier `config/primaire` n'est pas encore lu : les serveurs applicatifs continuent de viser bdd1 après la bascule et `/sante` reste en 503 (voir V4). Cette étape sera décrite quand la partie applicative aura été fusionnée.
-
-**Remettre la plateforme dans son état normal.** bdd1 ne redevient pas une réplique toute seule. Il faut supprimer `config/primaire`, puis recréer les deux bases : `vagrant destroy -f bdd1 bdd2`, puis `vagrant up bdd1 bdd2`. Le retour des serveurs applicatifs vers bdd1 dépendra de la même lecture de `config/primaire` et sera décrit avec la partie applicative. Si `vagrant up` échoue avec `VERR_ALREADY_EXISTS`, VirtualBox a laissé un dossier : supprimer `resultats-bf-bdd1` (ou `resultats-bf-bdd2`) dans le dossier `VirtualBox VMs` de l'utilisateur, puis relancer.
+**Remettre la plateforme dans son état normal.** bdd1 ne redevient pas une réplique toute seule. Il faut supprimer `config/primaire`, recréer les deux bases avec `vagrant destroy -f bdd1 bdd2` puis `vagrant up bdd1 bdd2`, et rejouer le provisionnement des serveurs applicatifs, par exemple `vagrant provision app1 app2` : sans `config/primaire`, `app.sh` les fait revenir vers bdd1. Si `vagrant up` échoue avec `VERR_ALREADY_EXISTS`, VirtualBox a laissé un dossier : supprimer `resultats-bf-bdd1` (ou `resultats-bf-bdd2`) dans le dossier `VirtualBox VMs` de l'utilisateur, puis relancer.
 
 ### 4.3 Reconstruction complète
 
@@ -207,7 +230,7 @@ Le retrait ne gêne pas les clients, puisque les serveurs ne gardent aucun état
 
 | Commande | Attendu | Obtenu | Verdict |
 |----------|---------|--------|---------|
-| `scenarios/v3.sh` avec NB_APP=2 puis NB_APP=4 | Débit plus élevé avec 4 serveurs (sans forcément doubler : les machines virtuelles partagent un seul processeur) | à mesurer | à mesurer |
+| `bash scenarios/v3.sh` : `ab -n 2000 -c 50` avec NB_APP=2 puis NB_APP=4 | Débit plus élevé avec 4 serveurs, sans forcément doubler : les machines virtuelles se partagent les processeurs du poste | à mesurer | à mesurer |
 
 ### V4 : panne de la base
 
@@ -249,4 +272,9 @@ Le retrait ne gêne pas les clients, puisque les serveurs ne gardent aucun état
 - **Une sonde sensible à la charge du poste.** La sonde de HAProxy attend une seconde. Sur un poste chargé, nous avons observé des réponses de `/sante` jusqu'à 1,45 s : sous forte charge, un serveur sain pourrait être écarté à tort. Nous ne l'avons pas constaté sur la machine des mesures, où `/sante` répond en 20 ms environ. Pour aller plus loin, nous ajusterions le délai de la sonde et le nombre de fils d'exécution de gunicorn d'après les mesures de V3.
 - **Un accès depuis le poste qui dépend de lb1.** La redirection `localhost:8080` passe par lb1 seul : si lb1 tombe, elle tombe avec lui. Seule l'adresse virtuelle d'E1 survit à la panne. En production, c'est cette adresse virtuelle, ou un nom DNS qui pointe vers elle, qu'on publierait.
 
-À rédiger : limites de l'application et des essais (une ou deux chacun).
+**Application**
+
+- **Des serveurs applicatifs à l'étroit dans 512 Mo.** Sur le poste de développement, où plusieurs machines virtuelles se partagent la mémoire, nous avons observé l'utilisation du swap, et un travailleur gunicorn a été tué une fois après un dépassement de délai. Avec plus de temps, nous mesurerions la mémoire réellement consommée pour dimensionner les machines.
+- **Une connexion à la base par requête.** C'est le prix de l'absence d'état (voir 3.2). Sous forte charge, un gestionnaire de connexions placé devant la base, comme PgBouncer, réduirait ce coût sans réintroduire d'état dans les serveurs applicatifs.
+
+À rédiger : limites des essais (une ou deux).

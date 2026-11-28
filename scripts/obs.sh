@@ -52,13 +52,16 @@ deb [signed-by=/etc/apt/keyrings/grafana.gpg] https://apt.grafana.com stable mai
 EOF
 then BESOIN_UPDATE=1; fi
 
+# Grafana vient de son propre dépôt : sa version est fixée pour que chaque reconstruction installe la même.
+VERSION_GRAFANA=13.3.1
 manquants=""
 for p in prometheus grafana; do
   dpkg -s "$p" >/dev/null 2>&1 || manquants="$manquants $p"
 done
+manquants=${manquants/grafana/grafana=$VERSION_GRAFANA}
 if [ -n "$manquants" ]; then
   apt-get update -qq
-  apt-get install -y -qq $manquants   # sans guillemets : une liste de paquets
+  apt-get install -y -qq --no-install-recommends $manquants   # sans guillemets : une liste de paquets
 elif [ "$BESOIN_UPDATE" -eq 1 ]; then
   apt-get update -qq
 fi
