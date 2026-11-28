@@ -112,6 +112,7 @@ fi
   echo "date : $(date)"
   echo "commit : $(git rev-parse --short HEAD)"
   echo "NB_APP : $NB_APP"
+  echo "extensions : $(cat .vagrant/extensions 2>/dev/null)"
   echo "adresse : $URL"
   echo "charge : ab, $CONCURRENCE connexions simultanées, $DUREE_TOTALE s"
   echo "panne : vagrant halt $SERVEUR_ARRETE après $DELAI_AVANT_PANNE s (la commande a duré $((DUREE_HALT / 1000)) s)"
