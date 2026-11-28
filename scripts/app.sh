@@ -148,4 +148,4 @@ if ! curl -fs "http://127.0.0.1:$APP_PORT/info" >/dev/null; then
   echo "[app.sh] ERREUR : le service ne répond pas sur le port $APP_PORT" >&2
   exit 1
 fi
-log "$(hostname) : service actif sur 0.0.0.0:$APP_PORT (bdd1 = $DB_HOST)"
+log "$(hostname) : service actif sur 0.0.0.0:$APP_PORT (base = $DB_HOST)"
