@@ -62,7 +62,7 @@ trap nettoyer EXIT
 
 sonder > "$FICHIER_SONDES" &
 PID_SONDES=$!
-ab -r -c "$CONCURRENCE" -t "$DUREE_TOTALE" "$URL" > "$FICHIER_AB" 2>&1 &
+ab -r -n 1000000 -c "$CONCURRENCE" -t "$DUREE_TOTALE" "$URL" > "$FICHIER_AB" 2>&1 &
 PID_AB=$!
 
 sleep "$DELAI_AVANT_PANNE"

@@ -24,7 +24,7 @@ File.write(FICHIER_NB_APP, NB_APP.to_s)
 # EXTENSIONS : liste séparée par des virgules (e1, e2), mémorisée comme NB_APP.
 # Par défaut, toutes les extensions réalisées ; EXTENSIONS= vagrant up démarre le socle seul.
 FICHIER_EXTENSIONS = File.join(RACINE, ".vagrant", "extensions")
-EXTENSIONS = (ENV['EXTENSIONS'] || (File.read(FICHIER_EXTENSIONS) if File.exist?(FICHIER_EXTENSIONS)) || "e1")
+EXTENSIONS = (ENV['EXTENSIONS'] || (File.read(FICHIER_EXTENSIONS) if File.exist?(FICHIER_EXTENSIONS)) || "e1,e2")
   .split(",").map(&:strip).reject(&:empty?)
 EXTENSIONS_INCONNUES = EXTENSIONS - ["e1", "e2"]
 unless EXTENSIONS_INCONNUES.empty?
@@ -111,9 +111,9 @@ Vagrant.configure("2") do |config|
       # Socle commun à toutes les machines, puis script propre au rôle.
       machine.vm.provision "shell", path: "scripts/commun.sh", env: SECRETS
       
-      # Le répartiteur se reconfigure à chaque vagrant up, pour suivre NB_APP (R3).
+      # Le répartiteur et la supervision se reconfigurent à chaque vagrant up, pour suivre NB_APP (R3).
       machine.vm.provision "shell", path: "scripts/#{noeud['role']}.sh", env: SECRETS,
-        run: noeud["role"] == "lb" ? "always" : "once"
+        run: ["lb", "obs"].include?(noeud["role"]) ? "always" : "once"
     end
   end
 end
