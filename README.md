@@ -7,6 +7,8 @@ Plateforme de consultation des résultats d'examens par matricule, entièrement 
 - Testé avec VirtualBox 7.1.18 et Vagrant 2.4.9
 - La boîte bento/ubuntu-24.04 (version 202510.26.0) est téléchargée automatiquement au premier `vagrant up`
 - 8 Go de RAM minimum
+- Une connexion internet pendant la construction, pour la boîte et les paquets
+- Le port 8080 du poste libre : c'est par lui qu'on accède au service
 
 ## Démarrage
 
@@ -17,6 +19,7 @@ vagrant up
 ```
 
 Le premier `vagrant up` crée aussi le fichier `.env`, avec des mots de passe aléatoires. Il n'est jamais versionné.
+La construction complète prend environ un quart d'heure sur notre poste, sans compter le premier téléchargement de la boîte.
 
 Le service répond ensuite sur http://localhost:8080, par exemple : `curl "http://localhost:8080/resultat?matricule=BF000123"`.
 
