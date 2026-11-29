@@ -1,0 +1,65 @@
+date : dim. 29 nov. 2026 16:13:45 GMT
+commit : 3aa1c62
+NB_APP : 4
+serveurs en service avant la mesure : 4
+extensions : e1,e2
+commande : ab -n 2000 -c 50 http://127.0.0.1:8080/resultat?matricule=BF000123
+
+This is ApacheBench, Version 2.3 <$Revision: 1903618 $>
+Copyright 1996 Adam Twiss, Zeus Technology Ltd, http://www.zeustech.net/
+Licensed to The Apache Software Foundation, http://www.apache.org/
+
+Benchmarking 127.0.0.1 (be patient)
+Completed 200 requests
+Completed 400 requests
+Completed 600 requests
+Completed 800 requests
+Completed 1000 requests
+Completed 1200 requests
+Completed 1400 requests
+Completed 1600 requests
+Completed 1800 requests
+Completed 2000 requests
+Finished 2000 requests
+
+
+Server Software:        gunicorn
+Server Hostname:        127.0.0.1
+Server Port:            8080
+
+Document Path:          /resultat?matricule=BF000123
+Document Length:        96 bytes
+
+Concurrency Level:      50
+Time taken for tests:   39.772 seconds
+Complete requests:      2000
+Failed requests:        0
+Total transferred:      474000 bytes
+HTML transferred:       192000 bytes
+Requests per second:    50.29 [#/sec] (mean)
+Time per request:       994.307 [ms] (mean)
+Time per request:       19.886 [ms] (mean, across all concurrent requests)
+Transfer rate:          11.64 [Kbytes/sec] received
+
+Connection Times (ms)
+              min  mean[+/-sd] median   max
+Connect:        0    0   1.2      0      12
+Processing:   101  981 122.5    978    1363
+Waiting:       89  981 122.5    978    1363
+Total:        101  981 121.9    978    1363
+
+Percentage of the requests served within a certain time (ms)
+  50%    978
+  66%   1029
+  75%   1062
+  80%   1080
+  90%   1119
+  95%   1155
+  98%   1201
+  99%   1224
+ 100%   1363 (longest request)
+
+=== Résumé ===
+code de sortie ab : 0
+Failed requests:        0
+Requests per second:    50.29 [#/sec] (mean)
