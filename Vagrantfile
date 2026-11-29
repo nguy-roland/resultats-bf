@@ -98,6 +98,12 @@ Vagrant.configure("2") do |config|
     config.vm.define noeud["nom"] do |machine|
       machine.vm.hostname = noeud["nom"]
       machine.vm.network "private_network", ip: noeud["ip"]
+      # Paquets et index apt partagés entre les machines et conservés d'une reconstruction à l'autre :
+      # chaque fichier n'est téléchargé qu'une fois, comme l'impose le sujet pour une connexion lente.
+      machine.vm.synced_folder File.join(RACINE, ".vagrant", "cache-apt", "paquets"), "/var/cache/apt/archives",
+        create: true, mount_options: ["dmode=777", "fmode=666"]
+      machine.vm.synced_folder File.join(RACINE, ".vagrant", "cache-apt", "listes"), "/var/lib/apt/lists",
+        create: true, mount_options: ["dmode=777", "fmode=666"]
       # Seul lb1 expose un port vers l'hôte (R8) ; avec E1, on passe par l'adresse virtuelle.
       if noeud["nom"] == "lb1"
         machine.vm.network "forwarded_port", guest: 80, host: 8080

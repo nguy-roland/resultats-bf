@@ -10,6 +10,9 @@
 set -euo pipefail
 export DEBIAN_FRONTEND=noninteractive
 
+# Garder les paquets téléchargés : /var/cache/apt/archives est partagé entre les machines (voir le Vagrantfile).
+echo 'APT::Keep-Downloaded-Packages "true";' > /etc/apt/apt.conf.d/10-resultats-bf-cache
+
 NOEUDS=${NOEUDS:-/vagrant/config/noeuds.yml}
 HOSTS=${HOSTS:-/etc/hosts}
 
