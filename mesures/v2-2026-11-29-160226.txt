@@ -1,0 +1,18 @@
+date : dim. 29 nov. 2026 16:03:52 GMT
+commit : 3aa1c62
+NB_APP : 2
+extensions : e1,e2
+adresse : http://localhost:8080/resultat?matricule=BF000123
+charge : ab, 20 connexions simultanées, 75 s
+panne : vagrant halt app1 après 15 s (la commande a duré 71 s)
+
+requêtes traitées par ab : 2645
+requêtes perdues (non 2xx, connexion, réception) : 2
+débit moyen : 35.26 requêtes par seconde
+
+sondes (une toutes les 0,1 s) : 0 en erreur sur 168
+période dégradée : 0 ms (seuil : 5000 ms)
+dernière sonde : 200
+verdict V2 : conforme
+
+fichiers bruts : mesures/v2-2026-11-29-160226-ab.txt, mesures/v2-2026-11-29-160226-sondes.txt

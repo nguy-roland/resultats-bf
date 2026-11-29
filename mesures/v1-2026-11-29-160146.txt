@@ -1,0 +1,11 @@
+date : dim. 29 nov. 2026 16:01:47 GMT
+commit : 3aa1c62
+NB_APP : 2
+adresse : http://localhost:8080
+
+     10 app1
+     10 app2
+
+serveurs ayant répondu : 2 sur 2
+écart maximal à la moyenne : 0 %
+verdict V1 : conforme

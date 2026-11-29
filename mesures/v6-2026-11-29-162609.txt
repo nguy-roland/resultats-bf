@@ -1,0 +1,18 @@
+=== Scénario V6 : panne du répartiteur lb1 (E1) ===
+date : 2026-11-29 16:26:09
+commit : 3aa1c62
+NB_APP : 2
+extensions : e1,e2
+adresse testée : http://192.168.58.10
+
+état de départ : /info renvoie 200 (attendu : 200)
+arrêt de lb1 (vagrant halt lb1)...
+lb1 arrêté en 11 s ; observation pendant 10 s...
+
+sondes depuis l'arrêt de lb1 : 89, dont 1 en échec
+interruption maximale : 1,4 s (limite : 5 s)
+service rétabli à la même adresse : oui
+adresse virtuelle portée par : lb2
+verdict V6 : conforme
+
+Remise en état : vagrant up lb1 (lb1 reprend l'adresse virtuelle).

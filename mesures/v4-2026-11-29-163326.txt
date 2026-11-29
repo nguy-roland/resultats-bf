@@ -1,0 +1,43 @@
+=== Scénario V4 : panne de la base primaire ===
+Date                      : 2026-11-29 16:33:26
+Commit                    : 3aa1c62
+NB_APP                    : 2
+Extensions actives        : e1,e2
+Modifications locales     : non
+Adresse testée            : http://localhost:8080
+
+État de départ : /sante renvoie 200 (attendu : 200)
+Arrêt de bdd1 (vagrant halt bdd1)...
+bdd1 est arrêtée (durée de l'arrêt : 11,3 s) : début de la mesure (t = 0)
+Observation du 503 pendant 10 s...
+Bascule (scripts/bascule.sh)...
+Bascule terminée (code 0, 31,5 s mesurées depuis l'hôte)
+Attente du retour du 200 (60 s au plus)...
+
+--- Chronologie des réponses de /sante (t = 0 : bdd1 arrêtée) ---
+  de -11,1 s à -3,1 s : 200 (15 sondes)
+  de -2,6 s à +33,1 s : 503 (69 sondes)
+  de +33,6 s à +43,1 s : 200 (17 sondes)
+
+--- Sortie de scripts/bascule.sh ---
+  [bascule] Vérification de l'état de bdd2 (192.168.58.32)
+  [bascule] Promotion de bdd2
+  [bascule] Adresse de la base principale écrite dans config/primaire : 192.168.58.32
+  [bascule] Reconfiguration des serveurs applicatifs : app1 app2 
+  [bascule] bdd2 est maintenant la base principale
+  [bascule] Durée totale de la bascule : 31,5 s
+
+--- Résultats ---
+sondes depuis le début de l'arrêt de bdd1 jusqu'au 200 : 84
+dont 200 avant la chute de la base                      : 15
+dont 503 avec une réponse non vide                      : 69
+anomalies (page blanche, erreur de connexion, autre code) : 0 
+partie 503                                    : conforme
+promotion de bdd2 (bascule.sh)                : conforme
+durée de la bascule (depuis l'hôte)           : 31,5 s
+temps total entre l'arrêt de bdd1 et le 200   : 33,6 s
+verdict V4 : conforme
+
+Remise en état : supprimer config/primaire, recréer bdd1 et bdd2 (vagrant destroy -f bdd1 bdd2,
+puis vagrant up bdd1 bdd2) et laisser les serveurs applicatifs relire leur configuration.
+Mesure enregistrée dans mesures/v4-2026-11-29-163326.txt (à ne pas commiter).
