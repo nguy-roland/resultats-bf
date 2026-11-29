@@ -1,6 +1,17 @@
 # Dossier d'architecture : RÉSULTATS-BF
 
-Groupe 3 : ZONGO Naboswende Guy-Roland, ZANGO Issaka Wendingoudi, TAPSOBA Sandrine Pelagie, KABORE Wendpouré Julie Stéphanie.
+**Groupe 3**
+
+Virtualisation et cloud computing
+
+Année universitaire 2026-2027
+
+| Membre | Rôle |
+|---|---|
+| ZONGO Naboswende Guy-Roland | Architecte réseau et répartition |
+| ZANGO Issaka Wendingoudi | Ingénieur applicatif |
+| TAPSOBA Sandrine Pelagie | Ingénieur données |
+| KABORE Wendpouré Julie Stéphanie | Ingénieur essais et observabilité |
 
 ## 1. Contexte
 
