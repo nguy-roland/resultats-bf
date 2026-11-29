@@ -2,8 +2,6 @@
 
 Groupe 3 : ZONGO Naboswende Guy-Roland, ZANGO Issaka Wendingoudi, TAPSOBA Sandrine Pelagie, KABORE Wendpouré Julie Stéphanie.
 
-<!-- Chaque section indique son responsable. Remplacez « À rédiger » par votre texte, dans votre branche, puis ouvrez une pull request. -->
-
 ## 1. Contexte
 
 <!-- Responsable : Guy-Roland -->
@@ -64,6 +62,8 @@ L'architecture reprend le socle du sujet : deux bases PostgreSQL, bdd1 principal
 
 **Un provisionnement en deux temps.** Chaque machine exécute d'abord `scripts/commun.sh`, puis le script de son rôle : `bdd.sh`, `replique.sh`, `app.sh`, `lb.sh` ou `obs.sh`. Les machines démarrent dans l'ordre de la table : les bases d'abord, puis les serveurs applicatifs, les répartiteurs et, avec E2, la supervision.
 
+**Un cache de paquets.** Le sujet impose un provisionnement adapté à une connexion lente, sans télécharger plusieurs fois la même chose. Le Vagrantfile monte donc dans chaque machine deux dossiers partagés, à la place de ceux où apt range ses paquets et ses index. La première machine télécharge, les suivantes reprennent ce qui est déjà là, et le cache, rangé sur le poste dans `.vagrant/cache-apt/`, est conservé d'une reconstruction à l'autre. Rien n'est installé sur le poste et aucune image n'est préparée à la main : tout part toujours de la boîte publique. V5 mesure 1 125 s pour une reconstruction sans ce cache, et 970 s avec (section 5).
+
 **Les secrets.** Le fichier `.env`, qui contient les mots de passe, n'est jamais versionné (R7). Le Vagrantfile le crée au premier `vagrant up` à partir de `.env.exemple`, avec des mots de passe aléatoires, et le complète si le modèle gagne une variable. La reconstruction ne demande donc aucune intervention (R1).
 
 ### 2.1 Plan d'adressage
@@ -96,6 +96,10 @@ Seul lb1 expose un port vers le poste : le port 8080 du poste est renvoyé vers 
 **Une configuration qui suit NB_APP.** Le script du répartiteur est rejoué à chaque `vagrant up`, grâce à l'option `run: "always"` du Vagrantfile. Après `NB_APP=4 vagrant up`, les répartiteurs se reconfigurent donc tout seuls avec quatre serveurs. Le script valide la nouvelle configuration avec `haproxy -c`, la compare à l'actuelle, et ne recharge HAProxy que si elle a changé (R2). La valeur de NB_APP est mémorisée dans `.vagrant/nb_app`, pour que les commandes suivantes, comme `vagrant ssh` ou `vagrant destroy`, voient les mêmes machines que le dernier `vagrant up`. La supervision fait de même : `obs.sh` est lui aussi rejoué à chaque `vagrant up`, pour que Prometheus suive les serveurs ajoutés ou retirés.
 
 **Une sonde de santé rapide.** HAProxy interroge `/sante` sur chaque serveur toutes les secondes, avec un délai d'une seconde. Deux échecs consécutifs écartent le serveur, deux succès le réintègrent : un serveur en panne est écarté en deux secondes environ, sous la limite de cinq secondes (R4). Les options `redispatch` et `retries 2` renvoient vers un autre serveur une requête dont la connexion a échoué, ce qui limite les erreurs vues par les clients pendant ce délai. Quand plus aucun serveur ne répond, HAProxy renvoie lui-même une page 503.
+
+**Une capacité par serveur.** Chaque serveur applicatif ne traite que deux requêtes à la fois, une par travailleur gunicorn. HAProxy ne lui en envoie donc jamais plus de deux (`maxconn 2`) : le surplus attend dans la file de HAProxy, jusqu'à 10 s (`timeout queue`). Ce réglage vient de la campagne de mesures. Sans lui, sous la charge de V3, les requêtes s'empilaient dans la file de gunicorn, la sonde `/sante` attendait derrière elles et dépassait son délai d'une seconde. Le journal de HAProxy montrait alors app1 et app2 écartés pour « Layer7 timeout », et HAProxy, sans serveur disponible, répondait 503 à 1 472 requêtes sur 2 000 (essai de mise au point, avant correction). La sonde n'est pas soumise à `maxconn` : elle passe désormais sans attendre.
+
+**Un serveur qui refuse les connexions est écarté aussitôt.** `maxconn` a fait apparaître un second cas. Pendant son arrêt, un serveur refuse les connexions instantanément : il garde donc toujours des places libres, et HAProxy lui envoyait toutes les requêtes, nouvelles tentatives comprises, jusqu'à ce que la sonde l'écarte. V2 a ainsi perdu 967 requêtes (essai de mise au point). Avec `observe layer4 error-limit 1 on-error mark-down`, HAProxy observe aussi le trafic réel : la première connexion refusée écarte le serveur, sans attendre la sonde. Dans la campagne finale, V2 ne perd plus que 2 requêtes sur 2 645.
 
 **Observation.** Une page d'état, sur le port 8404 de chaque répartiteur, montre en direct l'état de chaque serveur. Le port 8405 expose les mêmes informations au format Prometheus, pour l'extension E2.
 
@@ -150,7 +154,7 @@ L'extension E2 ajoute une machine `obs` (192.168.58.41) qui supervise la platefo
 - **Prometheus** interroge régulièrement chaque machine (modèle « pull »). Il n'y a rien à configurer sur les serveurs observés en dehors de l'agent, et une machine qui s'arrête se voit au relevé suivant : la collecte échoue et la métrique `up` passe à 0.
 - **Grafana** affiche ces séries dans un tableau de bord.
 
-Le tableau de bord doit montrer deux choses : le débit qui monte pendant une charge (V3), et un serveur applicatif qui disparaît pendant une panne (V2).
+Le tableau de bord montre deux choses : le débit qui monte pendant une charge (V3), et un serveur applicatif qui disparaît pendant une panne (V2).
 
 Le débit vient des statistiques de HAProxy : Prometheus lit, sur le port 8405 des répartiteurs, le nombre de réponses envoyées par chaque serveur applicatif, et Grafana en trace le taux par seconde, au total et par serveur. L'état des serveurs vient de la métrique `up` de node_exporter : quand app1 est arrêtée, son panneau passe de UP à DOWN. La source de données et le tableau de bord sont fournis par fichiers, sans aucun réglage à la main. Grafana vient de son propre dépôt et non de ceux d'Ubuntu : sa version est donc fixée, en 13.3.1, pour que chaque reconstruction installe la même.
 
@@ -182,7 +186,7 @@ Le retrait ne gêne pas les clients, puisque les serveurs ne gardent aucun état
 5. Il rejoue le provisionnement des serveurs applicatifs : `app.sh` lit `config/primaire`, vérifie que l'adresse désigne bien une base principale, et redémarre le service vers bdd2.
 6. Il affiche la durée totale.
 
-**Durée mesurée.** 26,5 s avec seulement bdd1 et bdd2 allumées, avant l'ajout de la reconfiguration des serveurs applicatifs. La durée avec toute la plateforme est donnée par V4 (section 5). Elle comprend plusieurs appels `vagrant ssh` et un `vagrant provision` depuis l'hôte, qui coûtent chacun plusieurs secondes sous Windows.
+**Durée mesurée.** Dans la campagne finale (V4, section 5), la bascule a pris 31,5 s avec toute la plateforme, reconfiguration des serveurs applicatifs comprise, et `/sante` est revenu à 200 33,6 s après l'arrêt de bdd1. Cette durée comprend plusieurs appels `vagrant ssh` et un `vagrant provision` lancés depuis le poste, qui coûtent chacun plusieurs secondes.
 
 **Relancer le script** est sans danger : bdd2 étant déjà principale, il répond qu'il n'y a rien à faire.
 
@@ -198,65 +202,71 @@ Le retrait ne gêne pas les clients, puisque les serveurs ne gardent aucun état
 2. `vagrant up` recrée et provisionne l'ensemble, sans intervention manuelle (R1).
 3. `curl http://localhost:8080/sante` permet de vérifier la plateforme.
 
-**Mesure.** Le script `scenarios/v5.sh` enchaîne ces commandes, chronomètre l'ensemble et enregistre le résultat brut dans `mesures/v5-DATE.txt`, avec le contexte (commit, NB_APP, extensions actives). Durée mesurée : [À COMPLÉTER avec la mesure finale].
+**Mesure.** Le script `scenarios/v5.sh` enchaîne ces commandes, chronomètre l'ensemble et enregistre le résultat brut dans `mesures/v5-DATE.txt`, avec le contexte (commit, NB_APP, extensions actives). Durée mesurée : 970 s, soit 16 min 10 s, pour les sept machines avec E1 et E2, avec le cache de paquets rempli et la boîte déjà téléchargée ; 1 125 s sans le cache.
 
 **Points d'attention.**
 - La durée dépend des extensions actives et du poste : elle est notée en tête de chaque mesure.
 - Les scripts doivent garder des fins de ligne LF (voir `.gitattributes`), sinon ils échouent dans les machines virtuelles.
+- Le cache de paquets n'accélère que les reconstructions suivantes : sur un poste neuf, la première construction le remplit.
 
 ## 5. Résultats des scénarios
 
-<!-- Un tableau par scénario. Le fichier brut correspondant est dans mesures/. -->
+<!-- Responsable : Stéphanie -->
+Campagne finale du 29 novembre 2026, sur un seul poste, un portable sous Linux avec 16 Go de mémoire, et sur le commit `3aa1c62`, avec NB_APP=2 et les extensions E1 et E2. Les six scénarios sont conformes. Chaque tableau renvoie au fichier brut correspondant, dans `mesures/`.
 
 ### V1 : répartition de la charge
 
-<!-- Responsable : Stéphanie -->
-
 | Commande | Attendu | Obtenu | Verdict |
 |----------|---------|--------|---------|
-|          |         |        |         |
+| `bash scenarios/v1.sh` : 20 appels à `/info` | Chaque serveur reçoit sa part, écart à la moyenne d'au plus 20 % | app1 : 10, app2 : 10, écart de 0 % | conforme |
+
+Fichier : `v1-2026-11-29-160146.txt`.
 
 ### V2 : panne d'un serveur applicatif
 
-<!-- Responsable : Stéphanie -->
-
 | Commande | Attendu | Obtenu | Verdict |
 |----------|---------|--------|---------|
-| `vagrant halt app1` pendant une charge | Service disponible, plus d'erreur au-delà de 5 s | à mesurer | à mesurer |
+| `bash scenarios/v2.sh` : `ab` avec 20 connexions sur `/resultat` pendant 75 s, `vagrant halt app1` après 15 s | Service disponible, plus aucune erreur au-delà de 5 s | 2 requêtes perdues sur 2 645 ; 0 sonde en erreur sur 168 ; période dégradée de 0 s | conforme |
+
+Les 2 requêtes perdues sont probablement celles qu'app1 traitait au moment de son arrêt. Fichiers : `v2-2026-11-29-160226.txt`, avec la sortie d'`ab` et les sondes à côté.
 
 ### V3 : montée en charge
 
-<!-- Responsable : Stéphanie -->
-
 | Commande | Attendu | Obtenu | Verdict |
 |----------|---------|--------|---------|
-| `bash scenarios/v3.sh` : `ab -n 2000 -c 50` avec NB_APP=2 puis NB_APP=4 | Débit plus élevé avec 4 serveurs, sans forcément doubler : les machines virtuelles se partagent les processeurs du poste | à mesurer | à mesurer |
+| `ab -n 2000 -c 50` sur `/info`, NB_APP=2 puis 4 | Débit plus élevé avec 4 serveurs | 646,7 puis 750,8 requêtes par seconde (+16 %), 0 erreur | conforme |
+| `ab -n 2000 -c 50` sur `/resultat?matricule=BF000123`, NB_APP=2 puis 4 | Débit plus élevé avec 4 serveurs | 42,7 puis 50,3 requêtes par seconde (+18 %), 0 erreur | conforme |
+
+`/info` ne touche pas la base : il mesure la couche applicative seule, celle que l'on fait grandir. `/resultat` mesure le vrai service. Le gain est réel mais loin du double, comme annoncé. Toutes les machines virtuelles se partagent les processeurs d'un seul poste, bdd1 reste unique, et chaque requête sur `/resultat` ouvre sa propre connexion à la base : ce sont probablement ces trois faits qui limitent le gain. Fichiers : `v3-n2-2026-11-29-160646.txt` et `v3-n2-2026-11-29-160649.txt`, puis `v3-n4-2026-11-29-161341.txt` et `v3-n4-2026-11-29-161344.txt`.
 
 ### V4 : panne de la base
 
 | Commande | Attendu | Obtenu | Verdict |
 |----------|---------|--------|---------|
 | `bash scenarios/v4.sh` (départ) | `/sante` renvoie 200 | 200 | conforme |
-| `vagrant halt bdd1` | bdd1 arrêtée | arrêtée en 57,9 s | conforme |
-| Sondes de `/sante` toutes les 0,5 s | 503 non vide, jamais de page blanche ni d'erreur de connexion | 114 sondes : 114 en 503 non vide, 0 anomalie | conforme |
-| `bash scripts/bascule.sh` | bdd2 promue, adresse dans `config/primaire` | promue en 34,5 s (26,5 s avec 2 VM) | conforme |
-| Retour du 200 sur `/sante` | 200 après la bascule | non observé en 60 s | non conforme (en attente de la partie app) |
+| `vagrant halt bdd1` | bdd1 arrêtée | arrêtée en 11,3 s | conforme |
+| Sondes de `/sante` toutes les 0,5 s | 503 non vide, jamais de page blanche ni d'erreur de connexion | 69 sondes en 503 non vide, 0 anomalie | conforme |
+| `bash scripts/bascule.sh` | bdd2 promue, serveurs applicatifs reconfigurés | bascule terminée en 31,5 s | conforme |
+| Retour du 200 sur `/sante` | 200 après la bascule | 200 à 33,6 s après l'arrêt de bdd1 | conforme |
+
+Fichier : `v4-2026-11-29-163326.txt`.
 
 ### V5 : reconstruction
 
-<!-- Responsable : Stéphanie -->
-
 | Commande | Attendu | Obtenu | Verdict |
 |----------|---------|--------|---------|
-| `scenarios/v5.sh` | Plateforme fonctionnelle sans intervention, durée totale mesurée | à mesurer | à mesurer |
+| `bash scenarios/v5.sh`, avant l'ajout du cache de paquets | Plateforme fonctionnelle sans intervention, durée totale mesurée | 1 125 s ; `/sante` renvoie 200 | conforme |
+| `bash scenarios/v5.sh`, code final, cache rempli | Plateforme fonctionnelle sans intervention, durée totale mesurée | 970 s, soit 16 min 10 s ; `/sante` renvoie 200 | conforme |
+
+La durée comprend la destruction et la reconstruction des sept machines. Fichiers : `v5-2026-11-29-1211.txt` et `v5-2026-11-29-1639.txt`.
 
 ### V6 : panne du répartiteur (E1)
 
-<!-- Responsable : Stéphanie -->
-
 | Commande | Attendu | Obtenu | Verdict |
 |----------|---------|--------|---------|
-| `vagrant halt lb1` | Service joignable à la même adresse en moins de 5 s | à mesurer | à mesurer |
+| `bash scenarios/v6.sh` : sondes de `/info` sur 192.168.58.10, `vagrant halt lb1` | Service joignable à la même adresse en moins de 5 s | 1 sonde en échec sur 89 ; interruption maximale de 1,4 s ; adresse virtuelle portée par lb2 | conforme |
+
+Fichier : `v6-2026-11-29-162609.txt`.
 
 ## 6. Limites connues et ce que nous ferions autrement
 
@@ -268,13 +278,25 @@ Le retrait ne gêne pas les clients, puisque les serveurs ne gardent aucun état
 
 **Répartition et infrastructure**
 
-- **Des arrêts de machines lents.** Sur nos postes, `vagrant halt` prend 60 à 70 secondes : l'arrêt propre n'aboutit pas, et Vagrant force l'extinction au bout d'une minute. La panne survient pendant l'extinction, et les scénarios la mesurent à ce moment-là : les résultats n'en sont pas faussés. Mais V4 et V6 durent une minute de plus. Avec plus de temps, nous chercherions quel service bloque l'arrêt, ou nous réduirions le délai d'attente de Vagrant.
-- **Une sonde sensible à la charge du poste.** La sonde de HAProxy attend une seconde. Sur un poste chargé, nous avons observé des réponses de `/sante` jusqu'à 1,45 s : sous forte charge, un serveur sain pourrait être écarté à tort. Nous ne l'avons pas constaté sur la machine des mesures, où `/sante` répond en 20 ms environ. Pour aller plus loin, nous ajusterions le délai de la sonde et le nombre de fils d'exécution de gunicorn d'après les mesures de V3.
+- **Une reconstruction longue au regard de la démonstration.** V5 mesure 970 s avec le cache, soit 16 minutes sur les 20 de la démonstration. Les sept machines sont créées l'une après l'autre : avec VirtualBox, Vagrant ne sait pas les créer en parallèle. Avec plus de temps, nous lancerions en parallèle les groupes indépendants : les bases, les serveurs applicatifs, les répartiteurs et la supervision.
+- **Des arrêts de machines de durée inégale.** Pendant la campagne, `vagrant halt` a pris 11 s pour lb1 et pour bdd1, mais 71 s pour app1 : son arrêt propre n'aboutit pas, et Vagrant force l'extinction au bout d'une minute. Pendant le développement, nous avions observé 60 à 70 s sur toutes les machines. Les scénarios mesurent l'interruption du service et non la durée de la commande : leurs résultats n'en dépendent pas.
+- **Une capacité réglée à la main.** `maxconn 2` dans `lb.sh` correspond aux deux travailleurs gunicorn de `app.sh` : si l'on change leur nombre, il faut changer aussi cette valeur. Avec plus de temps, nous la lirions dans la table des nœuds, comme le port des serveurs.
 - **Un accès depuis le poste qui dépend de lb1.** La redirection `localhost:8080` passe par lb1 seul : si lb1 tombe, elle tombe avec lui. Seule l'adresse virtuelle d'E1 survit à la panne. En production, c'est cette adresse virtuelle, ou un nom DNS qui pointe vers elle, qu'on publierait.
 
 **Application**
 
 - **Des serveurs applicatifs à l'étroit dans 512 Mo.** Sur le poste de développement, où plusieurs machines virtuelles se partagent la mémoire, nous avons observé l'utilisation du swap, et un travailleur gunicorn a été tué une fois après un dépassement de délai. Avec plus de temps, nous mesurerions la mémoire réellement consommée pour dimensionner les machines.
-- **Une connexion à la base par requête.** C'est le prix de l'absence d'état (voir 3.2). Sous forte charge, un gestionnaire de connexions placé devant la base, comme PgBouncer, réduirait ce coût sans réintroduire d'état dans les serveurs applicatifs.
+- **Une connexion à la base par requête.** C'est le prix de l'absence d'état (voir 3.2). Avec deux serveurs, `/resultat` sert 42,7 requêtes par seconde, contre 646,7 pour `/info`, qui ne touche pas la base (V3). Sous forte charge, un gestionnaire de connexions placé devant la base, comme PgBouncer, réduirait ce coût sans réintroduire d'état dans les serveurs applicatifs.
 
-À rédiger : limites des essais (une ou deux).
+**Essais**
+
+- **Un seul poste, une seule série.** Toute la campagne a tourné sur un seul poste, et chaque configuration de V3 n'a été mesurée qu'une fois. Les chiffres valent pour ce poste. La comparaison entre 2 et 4 serveurs reste valable, puisqu'elle est faite dans les mêmes conditions, mais un écart de quelques pourcents pourrait venir du bruit de mesure. Avec plus de temps, nous répéterions chaque mesure et retiendrions la médiane.
+- **Un client de charge sur le même poste.** `ab` tourne sur le poste qui héberge les machines virtuelles : il leur prend une part du processeur pendant qu'il les mesure. Un client placé sur une autre machine donnerait des débits plus fidèles.
+
+
+## 7. Conclusion
+
+<!-- Responsable : Guy-Roland -->
+La plateforme répond aux deux exigences qui la motivent. Elle résiste à la panne de chaque type de machine : la perte d'un serveur applicatif coûte 2 requêtes sur 2 645 (V2), celle du répartiteur 1,4 s d'interruption grâce à l'adresse virtuelle (V6), et celle de la base se règle par une bascule scriptée en 31,5 s, pendant laquelle le service répond proprement 503 (V4). Elle grandit en changeant une seule valeur : `NB_APP=4 vagrant up` ajoute deux serveurs, et les répartiteurs comme la supervision se reconfigurent sans aucune modification à la main (V3). Enfin, elle se reconstruit entièrement d'une seule commande, sans intervention (V5).
+
+La campagne de mesures a aussi servi de test. Elle a révélé deux défauts de configuration du répartiteur sous charge, invisibles pendant le développement, que nous avons compris à partir des journaux de HAProxy, corrigés, puis mesurés de nouveau. Les limites qui restent sont connues, et la section 6 indique comment nous les lèverions.
