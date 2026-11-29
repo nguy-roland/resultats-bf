@@ -4,7 +4,8 @@
 # Reçoit       : nœuds de rôle app (ip, port) dans /vagrant/config/noeuds.yml
 # Produit      : HAProxy à l'écoute sur 0.0.0.0:80, configuration engendrée depuis
 #                noeuds.yml, sonde GET /sante, serveur défaillant écarté en moins de 5 s,
-#                au plus 2 requêtes simultanées par serveur (le surplus attend dans HAProxy)
+#                au plus 2 requêtes simultanées par serveur (le surplus attend dans HAProxy),
+#                serveur qui refuse les connexions écarté aussitôt
 #                avec E1 : keepalived partage l'adresse virtuelle avec l'autre répartiteur
 # Vérification : 20 appels à http://localhost:8080/info depuis l'hôte
 #                montrent tous les appN ; rejouer ne change rien
@@ -65,11 +66,12 @@ frontend resultats
 # Sonde toutes les secondes : 2 échecs écartent un serveur, 2 succès le réintègrent.
 # maxconn 2 : pas plus de requêtes simultanées par serveur que de travailleurs gunicorn (app.sh).
 # Le surplus attend dans la file de HAProxy ; la sonde /sante n'y est pas soumise et passe sans attendre.
+# observe layer4 : une connexion refusée pendant le trafic écarte aussitôt le serveur, sans attendre la sonde.
 backend applications
     balance roundrobin
     option httpchk GET /sante
     http-check expect status 200
-    default-server inter 1s fall 2 rise 2 maxconn 2
+    default-server inter 1s fall 2 rise 2 maxconn 2 observe layer4 error-limit 1 on-error mark-down
 ${SERVEURS_APP}
 
 # Métriques au format Prometheus, lues par la machine obs (E2).
