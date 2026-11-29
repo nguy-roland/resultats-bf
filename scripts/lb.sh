@@ -3,7 +3,8 @@
 # Responsable  : architecte réseau
 # Reçoit       : nœuds de rôle app (ip, port) dans /vagrant/config/noeuds.yml
 # Produit      : HAProxy à l'écoute sur 0.0.0.0:80, configuration engendrée depuis
-#                noeuds.yml, sonde GET /sante, serveur défaillant écarté en moins de 5 s
+#                noeuds.yml, sonde GET /sante, serveur défaillant écarté en moins de 5 s,
+#                au plus 2 requêtes simultanées par serveur (le surplus attend dans HAProxy)
 #                avec E1 : keepalived partage l'adresse virtuelle avec l'autre répartiteur
 # Vérification : 20 appels à http://localhost:8080/info depuis l'hôte
 #                montrent tous les appN ; rejouer ne change rien
@@ -54,17 +55,21 @@ defaults
     timeout client 10s
     timeout server 10s
     timeout check 1s
+    # Une requête attend au plus 10 s dans la file de HAProxy qu'un serveur se libère.
+    timeout queue 10s
 
 frontend resultats
     bind 0.0.0.0:80
     default_backend applications
 
 # Sonde toutes les secondes : 2 échecs écartent un serveur, 2 succès le réintègrent.
+# maxconn 2 : pas plus de requêtes simultanées par serveur que de travailleurs gunicorn (app.sh).
+# Le surplus attend dans la file de HAProxy ; la sonde /sante n'y est pas soumise et passe sans attendre.
 backend applications
     balance roundrobin
     option httpchk GET /sante
     http-check expect status 200
-    default-server inter 1s fall 2 rise 2
+    default-server inter 1s fall 2 rise 2 maxconn 2
 ${SERVEURS_APP}
 
 # Métriques au format Prometheus, lues par la machine obs (E2).
@@ -93,8 +98,6 @@ fi
 
 systemctl enable --quiet haproxy
 systemctl is-active --quiet haproxy || systemctl start haproxy
-
-
 
 # Extension E1 : keepalived partage l'adresse virtuelle entre lb1 et lb2 (VRRP).
 # Tout est lu dans la ligne de cette machine dans la table des nœuds.
